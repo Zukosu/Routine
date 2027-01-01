@@ -199,9 +199,34 @@
   .yr-bar-track { height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; margin-bottom: 5px; }
   .yr-bar-fill { height: 100%; border-radius: 4px; }
   .yr-pct { font-size: 16px; font-weight: 600; }
+
+  /* DAY PICKER */
+  .day-pick-label { font-size: 11px; color: var(--text-2); margin-bottom: 6px; }
+  .day-pick { display: flex; gap: 5px; margin-bottom: 12px; }
+  .day-pick button { flex: 1; height: 34px; border-radius: 8px; border: 0.5px solid var(--border-strong); background: none; color: var(--text-2); font-size: 12px; font-weight: 500; cursor: pointer; padding: 0; }
+  .day-pick button.on { background: #4a8a1a; border-color: #4a8a1a; color: white; }
+  .task-row.off { background: none; border-style: dashed; cursor: default; }
+  .task-row.off .chk { border-style: dashed; }
+  .task-row.off .task-name { color: var(--text-2); }
+
+  /* BACKUP */
+  .backup-area { margin-top: 24px; border-top: 0.5px solid var(--border); padding-top: 16px; }
+  .backup-note { font-size: 12px; color: var(--text-2); line-height: 1.5; margin-bottom: 10px; }
+  .backup-btns { display: flex; gap: 8px; }
+  .backup-btns button { flex: 1; font-size: 13px; padding: 11px 8px; border-radius: var(--radius); border: 0.5px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer; }
+
+  /* UNSAVED DRAFT LINK */
+  .draft-link { display: block; width: 100%; text-align: left; font: inherit; font-size: 12px; color: var(--text); background: var(--surface); border: 0.5px solid var(--border-strong); border-radius: var(--radius); padding: 10px 12px; margin-top: 10px; cursor: pointer; }
+
+  /* TOAST */
+  #toast { position: fixed; left: 16px; right: 16px; bottom: calc(var(--tab-h) + var(--safe-bottom) + 12px); z-index: 20; display: none; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px; min-height: 48px; border-radius: 12px; background: #1a1916; color: #fff; font-size: 14px; border: 0.5px solid #3a3a36; }
+  #toast.show { display: flex; }
+  #toast-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #toast button { flex-shrink: 0; border: none; background: none; color: #9fd46a; font-size: 14px; font-weight: 600; padding: 8px 12px; cursor: pointer; }
 </style>
 </head>
 <body>
+<div id="toast" role="status"><span id="toast-msg"></span><button id="toast-btn"></button></div>
 <div id="app">
   <div id="scroll-area">
     <div id="view-today" class="view active"></div>
@@ -322,6 +347,35 @@ let snapshots = {};
 try { snapshots = JSON.parse(localStorage.getItem('routine_snapshots') || '{}'); } catch {}
 function saveSnapshots() { try { localStorage.setItem('routine_snapshots', JSON.stringify(snapshots)); } catch {} }
 
+/* Unsaved mind dump text, kept per day so a re-render never loses it */
+let drafts = {};
+try { drafts = JSON.parse(localStorage.getItem('routine_drafts') || '{}') || {}; } catch {}
+function saveDrafts() { try { localStorage.setItem('routine_drafts', JSON.stringify(drafts)); } catch {} }
+function setDraft(k, text) {
+  if (!text && !dumps[k]) delete drafts[k]; else drafts[k] = text;
+  saveDrafts();
+}
+
+/* ---------- TOAST ---------- */
+let toastTimer = null;
+function hideToast() { clearTimeout(toastTimer); document.getElementById('toast').classList.remove('show'); }
+function showToast(msg, btnLabel, action) {
+  clearTimeout(toastTimer);
+  document.getElementById('toast-msg').textContent = msg;
+  const b = document.getElementById('toast-btn');
+  b.style.display = action ? '' : 'none';
+  b.textContent = btnLabel || '';
+  b.onclick = () => { hideToast(); if (action) action(); };
+  document.getElementById('toast').classList.add('show');
+  toastTimer = setTimeout(hideToast, action ? 8000 : 3500);
+}
+
+/* ---------- TASK DAYS ---------- task.days = weekdays (0 = Sunday); missing = every day */
+const DAY_ORDER = [1,2,3,4,5,6,0];
+const DAY_SHORT = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+function isScheduled(task, d) { return !Array.isArray(task.days) || task.days.includes(d.getDay()); }
+function daysLabel(task) { return Array.isArray(task.days) ? DAY_ORDER.filter(n => task.days.includes(n)).map(n => DAY_SHORT[n]).join(', ') : ''; }
+
 function dk(d) {
   return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
 }
@@ -333,7 +387,7 @@ function sectionsFor(d) {
   if (k < todayKey() && snapshots[k]) return snapshots[k];
   return sections;
 }
-function idsFor(d) { return sectionsFor(d).flatMap(s => s.tasks.map(t => t.id)); }
+function idsFor(d) { return sectionsFor(d).flatMap(s => s.tasks.filter(t => isScheduled(t, d)).map(t => t.id)); }
 
 function syncTodaySnapshot() {
   const k = todayKey();
@@ -457,6 +511,14 @@ function renderToday() {
     el.appendChild(notice);
   }
 
+  const yd = new Date(d); yd.setDate(yd.getDate() - 1);
+  if (isToday && drafts[dk(yd)]) {
+    const link = document.createElement('button'); link.className = 'draft-link';
+    link.textContent = "You have an unsaved mind dump from yesterday. Tap to open it.";
+    link.onclick = () => { goToDay(yd); const t = document.getElementById('dump-ta'); if (t) t.scrollIntoView({block:'center'}); };
+    el.appendChild(link);
+  }
+
   const stats = document.createElement('div');
   stats.className = 'stats-row';
   stats.innerHTML = `<div class="stat-card"><div class="stat-label">Done</div><div class="stat-val" style="color:${color}">${sc.done}</div></div>
@@ -484,9 +546,15 @@ function renderToday() {
         const list = sectionsFor(currentDay);
         if (list.length <= 1) return;
         const idx = list.findIndex(s => s.id === sec.id);
-        if (idx > -1) list.splice(idx, 1);
-        commitSectionsEdit(currentDay);
+        if (idx < 0) return;
+        const removed = list.splice(idx, 1)[0];
+        const day = new Date(currentDay);
+        commitSectionsEdit(day);
         editingSection = null; renderToday();
+        showToast('Deleted "' + removed.title + '"', 'Undo', () => {
+          sectionsFor(day).splice(idx, 0, removed);
+          commitSectionsEdit(day); refreshView();
+        });
       };
       secHdr.appendChild(inp); secHdr.appendChild(sb); secHdr.appendChild(db);
       setTimeout(() => inp.focus(), 0);
@@ -505,18 +573,24 @@ function renderToday() {
       if (editingTask && editingTask.mode === 'edit' && editingTask.taskId === task.id) {
         secEl.appendChild(buildEditRow(task, sec.id, 'edit')); return;
       }
-      const done = getCheck(d, task.id);
-      const row = document.createElement('div'); row.className = 'task-row' + (done ? ' done' : '');
+      const active = isScheduled(task, d);
+      const done = active && getCheck(d, task.id);
+      const toggle = () => {
+        if (!active) { showToast('Not scheduled for ' + DAY_SHORT[d.getDay()] + '. Tap the pencil to change its days.'); return; }
+        setCheck(d, task.id, !done); renderToday();
+      };
+      const row = document.createElement('div'); row.className = 'task-row' + (done ? ' done' : '') + (active ? '' : ' off');
 
       const chk = document.createElement('div'); chk.className = 'chk';
       chk.innerHTML = '<svg class="chk-inner" width="12" height="12" viewBox="0 0 12 12" fill="none"><polyline points="2,6 5,9 10,3" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-      chk.onclick = e => { e.stopPropagation(); setCheck(d, task.id, !done); renderToday(); };
+      chk.onclick = e => { e.stopPropagation(); toggle(); };
 
       const txt = document.createElement('div'); txt.className = 'task-text';
       const nameEl = document.createElement('div'); nameEl.className = 'task-name'; nameEl.textContent = task.name;
       txt.appendChild(nameEl);
-      if (task.time) { const timeEl = document.createElement('div'); timeEl.className = 'task-time'; timeEl.textContent = task.time; txt.appendChild(timeEl); }
-      txt.onclick = () => { setCheck(d, task.id, !done); renderToday(); };
+      const sub = [task.time, daysLabel(task)].filter(Boolean).join(' · ');
+      if (sub) { const timeEl = document.createElement('div'); timeEl.className = 'task-time'; timeEl.textContent = sub; txt.appendChild(timeEl); }
+      txt.onclick = toggle;
 
       const actions = document.createElement('div'); actions.className = 'task-actions';
       const eb = document.createElement('button'); eb.className = 'task-edit-btn'; eb.setAttribute('aria-label','Edit');
@@ -528,9 +602,18 @@ function renderToday() {
         e.stopPropagation();
         const list = sectionsFor(currentDay);
         const s2 = list.find(s => s.id === sec.id);
-        if (s2) s2.tasks = s2.tasks.filter(t => t.id !== task.id);
-        commitSectionsEdit(currentDay);
+        const ti = s2 ? s2.tasks.findIndex(t => t.id === task.id) : -1;
+        if (ti < 0) return;
+        const removed = s2.tasks.splice(ti, 1)[0];
+        const day = new Date(currentDay);
+        commitSectionsEdit(day);
         renderToday();
+        showToast('Deleted "' + removed.name + '"', 'Undo', () => {
+          const back = sectionsFor(day).find(s => s.id === sec.id);
+          if (!back) return;
+          back.tasks.splice(ti, 0, removed);
+          commitSectionsEdit(day); refreshView();
+        });
       };
       actions.appendChild(eb); actions.appendChild(db2);
 
@@ -550,17 +633,20 @@ function renderToday() {
   document.getElementById('new-sec-inp').onkeydown = e => { if (e.key === 'Enter') addSection(); };
 
   el.appendChild(buildMindDump(d));
+  el.appendChild(buildBackup());
 }
 
 function buildMindDump(d) {
   const wrap = document.createElement('div');
-  const savedDump = dumps[dk(d)];
+  const dayK = dk(d);
+  const savedDump = dumps[dayK];
+  const hasDraft = typeof drafts[dayK] === 'string';
 
   const divEl = document.createElement('div'); divEl.className = 'divider';
   divEl.innerHTML = '<div class="divider-line"></div><div class="divider-label">Mind dump</div><div class="divider-line"></div>';
   wrap.appendChild(divEl);
 
-  if (savedDump && !dumpEditing) {
+  if (savedDump && !dumpEditing && !hasDraft) {
     const card = document.createElement('div'); card.className = 'saved-dump-card';
     const hdr = document.createElement('div'); hdr.className = 'saved-dump-header';
     hdr.innerHTML = `<span class="saved-dump-label">Written</span><span class="saved-dump-wc">${savedDump.wc} words</span>`;
@@ -605,8 +691,8 @@ function buildMindDump(d) {
 
   const ta = document.createElement('textarea'); ta.className = 'dump-textarea'; ta.id = 'dump-ta';
   ta.placeholder = activePromptIdx !== null ? shownPrompts[activePromptIdx].text : "What's on your mind? No filter, no judgment.";
-  ta.value = savedDump ? savedDump.text : '';
-  ta.oninput = updateDumpMeta;
+  ta.value = hasDraft ? drafts[dayK] : (savedDump ? savedDump.text : '');
+  ta.oninput = () => { setDraft(dayK, ta.value); updateDumpMeta(); };
   wrap.appendChild(ta);
 
   const meta = document.createElement('div'); meta.className = 'dump-meta-row';
@@ -614,6 +700,11 @@ function buildMindDump(d) {
   const btns = document.createElement('div'); btns.className = 'dump-btns';
   const clearBtn = document.createElement('button'); clearBtn.textContent = 'Clear'; clearBtn.onclick = clearDump;
   const saveBtn = document.createElement('button'); saveBtn.className = 'dump-save-btn'; saveBtn.textContent = 'Save'; saveBtn.onclick = saveDump;
+  if (savedDump) {
+    const cancelBtn = document.createElement('button'); cancelBtn.textContent = 'Cancel';
+    cancelBtn.onclick = () => { delete drafts[dayK]; saveDrafts(); dumpEditing = false; renderToday(); };
+    btns.appendChild(cancelBtn);
+  }
   btns.appendChild(clearBtn); btns.appendChild(saveBtn);
   meta.appendChild(wcDiv); meta.appendChild(btns);
   wrap.appendChild(meta);
@@ -655,15 +746,36 @@ function saveDump() {
   const words = wc(text);
   const prompt = activePromptIdx !== null ? shownPrompts[activePromptIdx].label : null;
   dumps[dk(currentDay)] = {text, wc: words, prompt, saved: new Date().toISOString()};
+  delete drafts[dk(currentDay)]; saveDrafts();
   saveDumps(); dumpEditing = false; activePromptIdx = null; renderToday();
 }
-function clearDump() { const ta = document.getElementById('dump-ta'); if (ta) { ta.value = ''; updateDumpMeta(); } }
+function clearDump() {
+  const ta = document.getElementById('dump-ta'); if (!ta || !ta.value) return;
+  const k = dk(currentDay), old = ta.value;
+  ta.value = ''; setDraft(k, ''); updateDumpMeta();
+  showToast('Text cleared', 'Undo', () => { setDraft(k, old); refreshView(); });
+}
 function editDump() { dumpEditing = true; renderToday(); setTimeout(() => { const ta = document.getElementById('dump-ta'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } }, 50); }
 
 function buildEditRow(task, secId, mode) {
   const wrap = document.createElement('div'); wrap.className = 'inline-edit'; wrap.onclick = e => e.stopPropagation();
   const ni = document.createElement('input'); ni.placeholder = 'Task name'; ni.value = task ? task.name : '';
   const ti = document.createElement('input'); ti.placeholder = 'Time (optional)'; ti.value = task ? (task.time || '') : '';
+  const picked = new Set(task && Array.isArray(task.days) ? task.days : DAY_ORDER);
+  const dl = document.createElement('div'); dl.className = 'day-pick-label';
+  const dp = document.createElement('div'); dp.className = 'day-pick';
+  const paintDays = () => {
+    dl.textContent = picked.size === 7 ? 'Repeats every day' : 'Only counts on: ' + daysLabel({days: [...picked]});
+    dp.querySelectorAll('button').forEach(b => { const on = picked.has(+b.dataset.day); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  };
+  DAY_ORDER.forEach(n => {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.day = n;
+    b.textContent = DAY_SHORT[n].slice(0, 2); b.setAttribute('aria-label', DAY_SHORT[n]);
+    b.onclick = () => { if (picked.has(n)) { if (picked.size > 1) picked.delete(n); } else picked.add(n); paintDays(); };
+    dp.appendChild(b);
+  });
+  paintDays();
+  const applyDays = t => { if (picked.size === 7) delete t.days; else t.days = [...picked].sort(); return t; };
   const btns = document.createElement('div'); btns.className = 'inline-edit-btns';
   const cb = document.createElement('button'); cb.textContent = 'Cancel'; cb.onclick = () => { editingTask = null; renderToday(); };
   const sb = document.createElement('button'); sb.textContent = 'Save'; sb.className = 'save-btn';
@@ -672,18 +784,18 @@ function buildEditRow(task, secId, mode) {
     const list = sectionsFor(currentDay);
     if (mode === 'add') {
       const sec = list.find(s => s.id === secId);
-      if (sec) sec.tasks.push({id: gid(), name, time: ti.value.trim()});
+      if (sec) sec.tasks.push(applyDays({id: gid(), name, time: ti.value.trim()}));
     } else {
       for (const sec of list) {
         const t = sec.tasks.find(t => t.id === task.id);
-        if (t) { t.name = name; t.time = ti.value.trim(); break; }
+        if (t) { t.name = name; t.time = ti.value.trim(); applyDays(t); break; }
       }
     }
     commitSectionsEdit(currentDay);
     editingTask = null; renderToday();
   };
   btns.appendChild(cb); btns.appendChild(sb);
-  wrap.appendChild(ni); wrap.appendChild(ti); wrap.appendChild(btns);
+  wrap.appendChild(ni); wrap.appendChild(ti); wrap.appendChild(dl); wrap.appendChild(dp); wrap.appendChild(btns);
   ni.onkeydown = e => { if (e.key === 'Enter') sb.click(); if (e.key === 'Escape') { editingTask = null; renderToday(); } };
   ti.onkeydown = e => { if (e.key === 'Enter') sb.click(); if (e.key === 'Escape') { editingTask = null; renderToday(); } };
   setTimeout(() => ni.focus(), 0);
@@ -914,6 +1026,122 @@ function renderYear() {
   el.appendChild(stats);
   el.appendChild(grid);
 }
+
+/* ---------- BACKUP ---------- */
+const STORE_KEYS = ['routine_sections','routine_checks','routine_dumps','routine_snapshots','routine_drafts'];
+function buildBackup() {
+  const wrap = document.createElement('div'); wrap.className = 'backup-area';
+  const lbl = document.createElement('div'); lbl.className = 'add-section-label'; lbl.textContent = 'Backup';
+  const note = document.createElement('div'); note.className = 'backup-note';
+  let last = null; try { last = localStorage.getItem('routine_last_backup'); } catch {}
+  const when = last && !isNaN(new Date(last)) ? new Date(last).toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'}) : 'never';
+  note.textContent = 'Last backup: ' + when + '. The file includes your mind dumps, so keep it private.';
+  const btns = document.createElement('div'); btns.className = 'backup-btns';
+  const ex = document.createElement('button'); ex.textContent = 'Save backup'; ex.onclick = exportBackup;
+  const im = document.createElement('button'); im.textContent = 'Restore backup';
+  const file = document.createElement('input'); file.type = 'file'; file.id = 'backup-file'; file.style.display = 'none';
+  file.onchange = () => { const f = file.files[0]; file.value = ''; if (f) f.text().then(importBackup, () => showToast("Couldn't read that file.")); };
+  im.onclick = () => file.click();
+  btns.appendChild(ex); btns.appendChild(im);
+  wrap.appendChild(lbl); wrap.appendChild(note); wrap.appendChild(btns); wrap.appendChild(file);
+  return wrap;
+}
+async function exportBackup() {
+  const body = JSON.stringify({app:'routine', version:1, exported:new Date().toISOString(), data:{sections, checks, dumps, snapshots, drafts}});
+  const base = 'routine-backup-' + todayKey();
+  let shared = false;
+  if (navigator.share && navigator.canShare) {
+    const file = [new File([body], base + '.json', {type:'application/json'}), new File([body], base + '.txt', {type:'text/plain'})]
+      .find(f => { try { return navigator.canShare({files:[f]}); } catch { return false; } });
+    if (file) {
+      try { await navigator.share({files:[file]}); shared = true; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+  }
+  if (!shared) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([body], {type:'application/json'})); a.download = base + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+  try { localStorage.setItem('routine_last_backup', new Date().toISOString()); } catch {}
+  refreshView();
+}
+
+const isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
+function cleanSections(list) {
+  if (!Array.isArray(list)) throw new Error('bad sections');
+  return list.map(s => {
+    if (!isObj(s) || !Array.isArray(s.tasks)) throw new Error('bad section');
+    return {id:String(s.id), title:String(s.title), tasks:s.tasks.map(t => {
+      if (!isObj(t)) throw new Error('bad task');
+      const out = {id:String(t.id), name:String(t.name), time:String(t.time || '')};
+      if (Array.isArray(t.days)) { const ds = [0,1,2,3,4,5,6].filter(n => t.days.includes(n)); if (ds.length && ds.length < 7) out.days = ds; }
+      return out;
+    })};
+  });
+}
+function byDay(o, fn) {
+  if (!isObj(o)) throw new Error('bad data');
+  const out = {};
+  for (const k of Object.keys(o)) if (/^\d{4}-\d{2}-\d{2}$/.test(k)) out[k] = fn(o[k]);
+  return out;
+}
+function parseBackup(text) {
+  const b = JSON.parse(text);
+  if (!isObj(b) || b.app !== 'routine' || !isObj(b.data)) throw new Error('not a backup');
+  const x = b.data, sec = cleanSections(x.sections);
+  if (!sec.length) throw new Error('empty');
+  return {
+    sections: sec,
+    checks: byDay(x.checks, c => { if (!isObj(c)) throw new Error('bad checks'); const o = {}; for (const id of Object.keys(c)) o[id] = !!c[id]; return o; }),
+    dumps: byDay(x.dumps, m => { if (!isObj(m) || typeof m.text !== 'string') throw new Error('bad dump'); return {text:m.text, wc:wc(m.text), prompt:m.prompt ? String(m.prompt) : null, saved:String(m.saved || '')}; }),
+    snapshots: byDay(x.snapshots, cleanSections),
+    drafts: byDay(x.drafts || {}, String),
+  };
+}
+function applyData(n) {
+  const vals = [n.sections, n.checks, n.dumps, n.snapshots, n.drafts].map(v => JSON.stringify(v));
+  const old = STORE_KEYS.map(k => localStorage.getItem(k));
+  try { STORE_KEYS.forEach((k, i) => localStorage.setItem(k, vals[i])); }
+  catch (e) { STORE_KEYS.forEach((k, i) => { if (old[i] === null) localStorage.removeItem(k); else localStorage.setItem(k, old[i]); }); throw e; }
+  [sections, checks, dumps, snapshots, drafts] = vals.map(v => JSON.parse(v));
+  syncTodaySnapshot();
+  editingTask = null; editingSection = null; dumpEditing = false;
+  refreshView();
+}
+function importBackup(text) {
+  let n;
+  try { n = parseBackup(text); } catch { showToast("That isn't a Routine backup. Nothing was changed."); return; }
+  if (!confirm('Replace everything in the app with this backup? It has ' + Object.keys(n.checks).length + ' days of ticks and ' + Object.keys(n.dumps).length + ' mind dumps.')) return;
+  const before = clone({sections, checks, dumps, snapshots, drafts});
+  try { applyData(n); } catch { showToast("Couldn't restore. Nothing was changed."); return; }
+  showToast('Backup restored', 'Undo', () => { try { applyData(before); } catch { showToast("Couldn't undo."); } });
+}
+
+/* ---------- NEW DAY ---------- */
+function refreshView() { ({today: renderToday, week: renderWeek, month: renderMonth, year: renderYear})[currentTab](); }
+let knownToday = todayKey();
+function checkNewDay() {
+  const now = todayKey();
+  if (now === knownToday) return;
+  const a = document.activeElement;
+  if (editingTask || editingSection || (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && !document.hidden)) return; // wait until they finish typing
+  const was = knownToday; knownToday = now;
+  const [y, m, dd] = was.split('-').map(Number), wasDate = new Date(y, m - 1, dd), t = new Date(); t.setHours(0,0,0,0);
+  hideToast();
+  syncTodaySnapshot();
+  if (dk(viewWeekMonday) === dk(mondayOf(wasDate))) viewWeekMonday = mondayOf(t);
+  if (viewMonth.getFullYear() === y && viewMonth.getMonth() === m - 1) viewMonth = new Date(t.getFullYear(), t.getMonth(), 1);
+  if (viewYear === y) viewYear = t.getFullYear();
+  if (dk(currentDay) === was) { currentDay = t; dumpEditing = false; activePromptIdx = null; }
+  refreshView();
+  if (currentTab === 'today') document.getElementById('scroll-area').scrollTop = 0;
+  showToast("It's a new day. Yesterday is saved.");
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (document.activeElement) document.activeElement.blur(); checkNewDay(); } });
+window.addEventListener('pageshow', checkNewDay);
+setInterval(checkNewDay, 20000);
 
 renderToday();
 </script>
